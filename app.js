@@ -1,6 +1,7 @@
 /* app.js — 十神論命：輸入、大運流年、命例儲存、下載分享 */
 (function(){
 var G=CAL.GAN,Z=CAL.ZHI,CUR_YEAR=2026;
+var CITIES=[['臺北',121.5654],['臺中',120.6736],['高雄',120.3014],['香港',114.1694],['北京',116.4074],['上海',121.4737],['烏魯木齊',87.62],['東京',139.6917],['新加坡',103.8198],['倫敦',-0.1278],['紐約',-74.006],['洛杉磯',-118.2437],['波特蘭',-122.68],['溫哥華',-123.1207],['雪梨',151.2093],['奧克蘭',174.7633]];
 function $(i){return document.getElementById(i);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function gz60(i){i=((i%60)+60)%60;return G[i%10]+Z[i%12];}
@@ -9,20 +10,23 @@ var MODE='d',ST=null,DYSEL=null,LNR=null;
 /* ---- 模式切換 ---- */
 function setMode(m){MODE=m;$('mD').className=m==='d'?'on':'';$('mP').className=m==='p'?'on':'';$('fD').style.display=m==='d'?'':'none';$('fP').style.display=m==='p'?'':'none';}
 $('mD').onclick=function(){setMode('d');};$('mP').onclick=function(){setMode('p');};
-/* ---- 節氣：求鄰近「節」(黃經 15+30k) 之 JD ---- */
-function solveLon(J,target){for(var k=0;k<30;k++){var L=CAL.sunLon(J),d=((target-L+540)%360)-180;J+=d/0.98565;if(Math.abs(d)<1e-6)break;}return J;}
-var JIE={285:'小寒',315:'立春',345:'驚蟄',15:'清明',45:'立夏',75:'芒種',105:'小暑',135:'立秋',165:'白露',195:'寒露',225:'立冬',255:'大雪'};
-function jieAround(J){var L=CAL.sunLon(J),k=Math.floor((((L-15)%360)+360)%360/30),prevT=(15+30*k)%360,nextT=(15+30*(k+1))%360;
- return {prev:{t:prevT,n:JIE[prevT],J:solveLon(J-(((L-prevT)%360+360)%360)/0.98565,prevT)},next:{t:nextT,n:JIE[nextT],J:solveLon(J+(((nextT-L)%360+360)%360)/0.98565,nextT)}};}
-function jdToDate(J,tz){var ms=(J-2440587.5)*86400000+tz*3600000;var d=new Date(ms);return {y:d.getUTCFullYear(),m:d.getUTCMonth()+1,d:d.getUTCDate(),h:d.getUTCHours(),mi:d.getUTCMinutes(),s:d.getUTCFullYear()+'/'+(d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+('0'+d.getUTCHours()).slice(-2)+':'+('0'+d.getUTCMinutes()).slice(-2)};}
+/* 舊命例只有 tz、沒有 lon 時：經度＝tz×15；兩者皆無則臺北。 */
+function lonOf(st){if(st&&st.lon!=null&&st.lon!==''&&!isNaN(+st.lon))return +st.lon;if(st&&st.tz!=null&&st.tz!==''&&!isNaN(+st.tz))return +st.tz*15;return CAL.DEFAULT_LON;}
+function lonLabel(lon){var n=+lon,a=Math.abs(n),s=String(Math.round(a*10000)/10000);return (n<0?'西經 ':'東經 ')+s+'°';}
+function syncCity(lon){var opts=$('city').options,found=false;for(var i=0;i<opts.length;i++){if(opts[i].value===''||isNaN(+opts[i].value))continue;if(Math.abs(+opts[i].value-lon)<1e-4){$('city').value=opts[i].value;found=true;break;}}if(!found)$('city').value='';}
+function cityName(){var o=$('city').selectedOptions&&$('city').selectedOptions[0];return o&&o.value!==''?o.textContent:'';}
+function initCities(){var h='';for(var i=0;i<CITIES.length;i++)h+='<option value="'+CITIES[i][1]+'">'+CITIES[i][0]+'</option>';h+='<option value="">自訂經度</option>';$('city').innerHTML=h;$('city').value='121.5654';
+ $('city').onchange=function(){if(this.value!=='')$('lon').value=this.value;};
+ $('lon').oninput=function(){var x=parseFloat(this.value);if(!isNaN(x))syncCity(x);};}
+function formLon(){var raw=String($('lon').value).trim();if(raw==='')return CAL.DEFAULT_LON;return parseFloat(raw);}
 /* ---- 大運 ---- */
 function dayun(st){var p=st.pillars,ys=G.indexOf(p[0].charAt(0)),yang=ys%2===0,fwd=(yang&&st.sex==='男')||(!yang&&st.sex==='女');
  var r={fwd:fwd,steps:[],info:''},mi=gzIdx(p[1]);
  var startAge=null,startYear=null,birthYear=st.birthYear||null;
- if(st.mode==='d'){var a=st.date.split('-').map(Number),t=st.time.split(':').map(Number),J=CAL.jd(a[0],a[1],a[2],t[0]+t[1]/60-st.tz),A=jieAround(J),tgt=fwd?A.next:A.prev,days=Math.abs(tgt.J-J);
-  startAge=days/3;birthYear=a[0];var sJ=J+startAge*365.2422,sd=jdToDate(sJ,st.tz);startYear=sd.y;
+ if(st.mode==='d'){var a=st.date.split('-').map(Number),t=st.time.split(':').map(Number),lon=lonOf(st),J=CAL.birthJd(a[0],a[1],a[2],t[0],t[1]||0,lon),A=CAL.jieAround(J),tgt=fwd?A.next:A.prev,days=Math.abs(tgt.J-J);
+  startAge=days/3;birthYear=a[0];var sJ=J+startAge*365.2422,sd=CAL.jdToParts(sJ,lon);startYear=sd.y;
   var yy=Math.floor(startAge),mm=Math.round((startAge-yy)*12);if(mm===12){yy++;mm=0;}
-  r.info='生於'+A.prev.n+'（'+jdToDate(A.prev.J,st.tz).s+'）後、'+A.next.n+'（'+jdToDate(A.next.J,st.tz).s+'）前；'+(fwd?'順':'逆')+'排至'+tgt.n+'相距 '+days.toFixed(2)+' 日，三日折一年 → 起運約 '+yy+' 歲 '+mm+' 個月，交運日約 '+sd.s+'（'+startYear+' 年交運）。';}
+  r.info='生於'+A.prev.n+'（'+CAL.jdToParts(A.prev.J,lon).s+' 地方平時）後、'+A.next.n+'（'+CAL.jdToParts(A.next.J,lon).s+' 地方平時）前；'+(fwd?'順':'逆')+'排至'+tgt.n+'相距 '+days.toFixed(2)+' 日，三日折一年 → 起運約 '+yy+' 歲 '+mm+' 個月，交運日約 '+sd.s+'（'+startYear+' 年交運）。';}
  else if(st.startAge!=null&&st.startAge!==''){startAge=+st.startAge;if(birthYear)startYear=birthYear+Math.round(startAge);r.info='起運歲數依使用者輸入：'+startAge+' 歲'+(birthYear?'；出生年 '+birthYear:'（未填出生年，僅列歲數）')+'。';}
  else r.info='直接輸入八字且未提供起運歲數／出生年，大運僅列順序，無歲數與年份。可填「起運歲數」或用「搜尋相符日期」選定生日。';
  r.dir=(yang?'陽':'陰')+'年'+st.sex+'命 → 大運'+(fwd?'順行':'逆行');
@@ -33,7 +37,7 @@ function dayun(st){var p=st.pillars,ys=G.indexOf(p[0].charAt(0)),yang=ys%2===0,f
  r.birthYear=birthYear;r.startYear=startYear;return r;}
 function ssOf(dm,gz){var cg={子:'癸',丑:'己',寅:'甲',卯:'乙',辰:'戊',巳:'丙',午:'丁',未:'己',申:'庚',酉:'辛',戌:'戊',亥:'壬'};return [SS.ss(dm,gz.charAt(0)),SS.ss(dm,cg[gz.charAt(1)])];}
 function reading(dm,gz,re){var s=ssOf(dm,gz),k=s[0]+'坐'+s[1],f=BK.field(k,re);return {s:s,k:k,f:f};}
-function dyHtml(st,D){var dm=st.pillars[2].charAt(0),o=['<h2 id="dyTop">大運與流年</h2><p>'+D.dir+'。'+esc(D.info)+'</p><p class="note">大運以月柱為起點，陽男陰女順行、陰男陽女逆行；起運以出生至鄰近「節」之日數三日折一年（節氣以太陽黃經簡算，可能有數分鐘誤差）。歲數以「交運年－出生年」計。</p>'];
+function dyHtml(st,D){var dm=st.pillars[2].charAt(0),o=['<h2 id="dyTop">大運與流年</h2><p>'+D.dir+'。'+esc(D.info)+'</p><p class="note">大運以月柱為起點，陽男陰女順行、陰男陽女逆行；起運以出生地方平時至鄰近「節」的地方平時日數，三日折一年。交節氣依出生地經度換算地方平時（世界時＋經度×4 分，不含夏令；節氣以太陽黃經簡算，可能有數分鐘誤差）。歲數以「交運年－出生年」計。</p>'];
  o.push('<div class="dy noexp">'+D.steps.map(function(s,i){var x=ssOf(dm,s.gz);return '<button type="button" data-i="'+i+'" class="'+(i===DYSEL?'on':'')+'">'+(s.a0!=null?s.a0+'–'+s.a1+'歲':'第'+s.n+'運')+'<b>'+s.gz+'</b>'+x[0]+'<br>'+x[1]+(s.y0!=null?'<br>'+s.y0:'')+'</button>';}).join('')+'</div>');
  o.push('<div class="scr"><table class="ln"><tr><th>運</th><th>干支</th><th>干神</th><th>支神（本氣）</th><th>歲數</th><th>年份</th><th>本象</th></tr>'+D.steps.map(function(s){var R=reading(dm,s.gz,/^大運/);return '<tr><td>'+s.n+'</td><td>'+s.gz+'</td><td>'+R.s[0]+'</td><td>'+R.s[1]+'</td><td>'+(s.a0!=null?s.a0+'–'+s.a1:'—')+'</td><td>'+(s.y0!=null?s.y0+'–'+s.y1:'—')+'</td><td>'+(R.f?R.f.v:'')+'</td></tr>';}).join('')+'</table></div>');
  if(DYSEL!=null){var s=D.steps[DYSEL],R=reading(dm,s.gz,/^大運/);o.push('<h3>第'+s.n+'運 '+s.gz+'（'+R.k+'）'+(s.y0!=null?' '+s.y0+'–'+s.y1:'')+'</h3><p>'+(R.f?BK.badge(R.f.v)+' <b>【'+esc(R.f.l)+'】</b>'+esc(R.f.t):'')+'</p>');}
@@ -50,35 +54,37 @@ function bindDy(){var bs=document.querySelectorAll('.dy button');for(var i=0;i<b
 /* ---- 八字驗證 ---- */
 function validP(p){var w=[];for(var i=0;i<4;i++){var g=p[i].charAt(0),z=p[i].charAt(1),gi=G.indexOf(g),zi=Z.indexOf(z);if(p[i].length!==2||gi<0||zi<0)return {err:['年','月','日','時'][i]+'柱「'+p[i]+'」不是有效干支'};if(gi%2!==zi%2)return {err:['年','月','日','時'][i]+'柱「'+p[i]+'」陰陽不配（非六十甲子）'};}
  var ys=G.indexOf(p[0].charAt(0)),mz=Z.indexOf(p[1].charAt(1)),mon=(mz-2+12)%12,ems=((ys%5)*2+2+mon)%10;if(G[ems]!==p[1].charAt(0))w.push('月柱與年干不合五虎遁：'+p[0].charAt(0)+'年'+p[1].charAt(1)+'月應為 '+G[ems]+p[1].charAt(1));
- var ds=G.indexOf(p[2].charAt(0)),hb=Z.indexOf(p[3].charAt(1)),ehs=((ds%5)*2+hb)%10;if(G[ehs]!==p[3].charAt(0))w.push('時柱與日干不合五鼠遁：'+p[2].charAt(0)+'日'+p[3].charAt(1)+'時應為 '+G[ehs]+p[3].charAt(1));
+ var ds=G.indexOf(p[2].charAt(0)),hb=Z.indexOf(p[3].charAt(1)),ehs=((ds%5)*2+hb)%10,lateHs=((((ds+1)%10)%5)*2+hb)%10;
+ if(G[ehs]!==p[3].charAt(0)&&(hb!==0||G[lateHs]!==p[3].charAt(0)))w.push('時柱與日干不合五鼠遁：'+p[2].charAt(0)+'日'+p[3].charAt(1)+'時應為 '+G[ehs]+p[3].charAt(1)+(hb===0?'（晚子時用次日日干則為 '+G[lateHs]+p[3].charAt(1)+'）':''));
  return {warn:w};}
 function getP(){return [0,1,2,3].map(function(i){return $('p'+i).value.trim();});}
 function pvUpd(){var p=getP();if(p.join('').length<8){$('pv').innerHTML='';return;}var v=validP(p);$('pv').innerHTML=v.err?'<span class="wn">'+esc(v.err)+'</span>':(v.warn.length?'<span class="wn">⚠ '+v.warn.map(esc).join('；')+'</span>':'<span class="okc">✓ 干支有效，五虎遁、五鼠遁相合</span>');}
 [0,1,2,3].forEach(function(i){$('p'+i).oninput=pvUpd;});
-function searchDates(p,yFrom,yTo){var out=[],hb=Z.indexOf(p[3].charAt(1)),hh=hb===0?0:hb*2-1,yi=gzIdx(p[0]),di=gzIdx(p[2]);
+function searchDates(p,yFrom,yTo,lon){if(lon==null||isNaN(+lon))lon=CAL.DEFAULT_LON;var out=[],hb=Z.indexOf(p[3].charAt(1)),hours=hb===0?[0,23]:[hb*2-1],yi=gzIdx(p[0]),di=gzIdx(p[2]),baseDi=(di-(lon<70?1:0)+60)%60;
  for(var y=yFrom;y<=yTo;y++){if(((y-4)%60+60)%60!==yi)continue;
   var j0=Math.floor(CAL.jd(y,2,1,12)+0.5),j1=Math.floor(CAL.jd(y+1,2,25,12)+0.5);
-  for(var j=j0;j<=j1;j++){if(((j+49)%60+60)%60!==di)continue;var dt=new Date((j-0.5-2440587.5)*86400000);var Y=dt.getUTCFullYear(),M=dt.getUTCMonth()+1,D=dt.getUTCDate();
-   if(Y<1900||Y>2100)continue;var r=CAL.fromSolar(Y,M,D,hh,30,8,true);if(r.pillars.join()===p.join())out.push({y:Y,m:M,d:D,h:hh});}}
+  for(var j=j0;j<=j1;j++){if(((j+49)%60+60)%60!==baseDi)continue;var dt=new Date((j-0.5-2440587.5)*86400000);var Y=dt.getUTCFullYear(),M=dt.getUTCMonth()+1,D=dt.getUTCDate();
+   if(Y<1900||Y>2100)continue;for(var hi=0;hi<hours.length;hi++){var hh=hours[hi],r=CAL.fromSolar(Y,M,D,hh,30,lon);if(r.pillars.join()===p.join())out.push({y:Y,m:M,d:D,h:hh});}}}
  return out;}
 $('srch').onclick=function(){var p=getP(),v=validP(p);if(v.err){$('sr').innerHTML='<p class="wn">'+esc(v.err)+'</p>';return;}
- var by=+$('by').value,L=by?searchDates(p,by-1,by+1):searchDates(p,1899,2100);
- $('sr').innerHTML=L.length?'<p>找到 '+L.length+' 個相符日期（UTC+8，取該時辰中段；點選即填入生日並排盤）：</p><div class="srl">'+L.map(function(x,i){return '<button type="button" data-i="'+i+'">'+x.y+'/'+x.m+'/'+x.d+' '+('0'+x.h).slice(-2)+':30</button>';}).join('')+'</div><p class="note">實際出生時刻請自行核對；時辰中段僅為代表值。</p>':'<p class="wn">1900–2100 年間（UTC+8）找不到相符日期'+(v.warn.length?'（五虎遁／五鼠遁不合者本不存在）':'')+'。</p>';
- var bs=$('sr').querySelectorAll('button');for(var i=0;i<bs.length;i++)bs[i].onclick=function(){var x=L[+this.getAttribute('data-i')];$('bd').value=x.y+'-'+('0'+x.m).slice(-2)+'-'+('0'+x.d).slice(-2);$('bt').value=('0'+x.h).slice(-2)+':30';$('tz').value=8;setMode('d');go();};};
+ var lon=formLon();if(isNaN(lon)||lon<-180||lon>180){$('sr').innerHTML='<p class="wn">經度請介於 -180 至 180</p>';return;}var by=+$('by').value,L=by?searchDates(p,by-1,by+1,lon):searchDates(p,1899,2100,lon),where='地方平時、'+lonLabel(lon);
+ $('sr').innerHTML=L.length?'<p>找到 '+L.length+' 個相符日期（'+where+'，取該時辰中段；子時另含 23:30。點選即填入生日並排盤）：</p><div class="srl">'+L.map(function(x,i){return '<button type="button" data-i="'+i+'">'+x.y+'/'+x.m+'/'+x.d+' '+('0'+x.h).slice(-2)+':30</button>';}).join('')+'</div><p class="note">實際出生時刻請自行核對；時辰中段僅為代表值。出生地經度維持目前輸入。</p>':'<p class="wn">1900–2100 年間（'+where+'）找不到相符日期'+(v.warn.length?'（五虎遁／五鼠遁不合者本不存在）':'')+'。</p>';
+ var bs=$('sr').querySelectorAll('button');for(var i=0;i<bs.length;i++)bs[i].onclick=function(){var x=L[+this.getAttribute('data-i')];$('bd').value=x.y+'-'+('0'+x.m).slice(-2)+'-'+('0'+x.d).slice(-2);$('bt').value=('0'+x.h).slice(-2)+':30';setMode('d');go();};};
 /* ---- 收集狀態 ---- */
 function collect(){var st={mode:MODE,sex:$('sex').value};
- if(MODE==='d'){st.date=$('bd').value;st.time=$('bt').value||'12:00';st.tz=parseFloat($('tz').value);if(isNaN(st.tz))st.tz=8;st.lz=$('lz').checked;if(!st.date)return {err:'請輸入出生日期'};var a=st.date.split('-').map(Number),t=st.time.split(':').map(Number);if(a[0]<1900||a[0]>2100)return {err:'出生年請介於 1900–2100'};var r=CAL.fromSolar(a[0],a[1],a[2],t[0],t[1],st.tz,st.lz);st.pillars=r.pillars;st.note=r.note;}
+ if(MODE==='d'){st.date=$('bd').value;st.time=$('bt').value||'12:00';st.lon=formLon();st.city=cityName();if(isNaN(st.lon)||st.lon<-180||st.lon>180)return {err:'經度請介於 -180 至 180'};if(!String($('lon').value).trim()){$('lon').value=String(st.lon);syncCity(st.lon);}if(!st.date)return {err:'請輸入出生日期'};var a=st.date.split('-').map(Number),t=st.time.split(':').map(Number);if(a[0]<1900||a[0]>2100)return {err:'出生年請介於 1900–2100'};var r=CAL.fromSolar(a[0],a[1],a[2],t[0],t[1]||0,st.lon);st.pillars=r.pillars;st.note=r.note;}
  else{st.pillars=getP();var v=validP(st.pillars);if(v.err)return {err:v.err};st.warn=v.warn;var sa=$('sa').value;st.startAge=sa===''?null:+sa;var by=$('by').value;st.birthYear=by===''?null:+by;}
  return st;}
 function fill(st){setMode(st.mode||'d');$('sex').value=st.sex||'男';if(st.mode==='p'){for(var i=0;i<4;i++)$('p'+i).value=st.pillars[i];$('sa').value=st.startAge==null?'':st.startAge;$('by').value=st.birthYear==null?'':st.birthYear;pvUpd();}
- else{$('bd').value=st.date;$('bt').value=st.time;$('tz').value=st.tz==null?8:st.tz;$('lz').checked=st.lz!==false;}}
+ else{$('bd').value=st.date;$('bt').value=st.time;var lon=lonOf(st);$('lon').value=String(lon);syncCity(lon);}}
 var LAST=null;
 function go(){var st=collect();if(st.err){$('pn').innerHTML='<span class="wn">'+esc(st.err)+'</span>';return;}ST=st;var D=dayun(st);DYSEL=null;
  D.steps.forEach(function(s,i){if(s.y0!=null&&CUR_YEAR>=s.y0&&CUR_YEAR<=s.y1)DYSEL=i;});if(DYSEL==null)DYSEL=0;LNR=[CUR_YEAR-5,CUR_YEAR+5];
  LAST={st:st,D:D};render(false);}
 function render(keep){var st=LAST.st,D=LAST.D,p=st.pillars,R=SS.calc(p),y=window.scrollY;
  $('pn').innerHTML='四柱：'+p.join('　')+(st.note?'（'+esc(st.note)+'）':'')+(st.warn&&st.warn.length?'<br><span class="wn">⚠ '+st.warn.map(esc).join('；')+'（仍依所輸入八字論斷）</span>':'');
- var head='<h2>命盤</h2><p class="big2">'+p.join('　')+'</p><p>'+st.sex+'命（'+(st.sex==='男'?'乾造':'坤造')+'）'+(st.mode==='d'?'　生於 '+st.date+' '+st.time+'（UTC+'+st.tz+'）':'　直接輸入八字')+'</p>';
+ var born=st.mode==='d'?'　生於 '+esc(st.date)+' '+esc(st.time)+'（地方平時'+(st.city?'，'+esc(st.city):'')+'，'+esc(lonLabel(st.lon))+'）':'　直接輸入八字';
+ var head='<h2>命盤</h2><p class="big2">'+p.join('　')+'</p><p>'+st.sex+'命（'+(st.sex==='男'?'乾造':'坤造')+'）'+born+'</p>'+(st.mode==='d'?'<p class="note">地方平時照輸入使用；日柱於 0:00 換日；交節氣依出生地經度換算地方平時；東經 70° 以西日柱干支進一位（日期不動）。'+(st.note?esc(st.note)+'。':'')+'</p>':'');
  $('out').innerHTML='<div class="row nav noexp"><a href="#ssTop">十神分析</a><a href="#bkTop">百局論斷</a><a href="#dyTop">大運流年</a><a href="#fq">夫妻宮</a><a href="#ref">講義全文</a></div><div class="card rp">'+head+SS.html(p,st.sex)+'</div><div class="card rp">'+BK.personal(p,st.sex,R)+'</div><div class="card rp">'+dyHtml(st,D)+'</div><div class="card noexp">'+BK.reference()+'</div>';
  $('exp').style.display='flex';bindDy();if(keep)window.scrollTo(0,y);history.replaceState(null,'',shareUrl());}
 $('go').onclick=go;
@@ -101,11 +107,11 @@ $('svI').onchange=function(){var f=this.files[0];if(!f)return;var rd=new FileRea
  (arr||[]).forEach(function(c){if(c&&c.name&&c.pillars&&c.pillars.length===4&&!validP(c.pillars).err){var i=-1;a.forEach(function(x,k){if(x.name===c.name)i=k;});if(i>=0)a[i]=c;else a.push(c);n++;}});put(a);msg('已匯入 '+n+' 筆');}catch(e){msg('匯入失敗：檔案格式錯誤');}$('svI').value='';};rd.readAsText(f);};
 /* ---- 分享連結 ---- */
 function shareUrl(){var st=LAST.st,q=new URLSearchParams();q.set('g',st.sex);
- if(st.mode==='d'){q.set('d',st.date);q.set('t',st.time);if(st.tz!==8)q.set('tz',st.tz);if(!st.lz)q.set('lz','0');}else{q.set('p',st.pillars.join(''));if(st.startAge!=null)q.set('sa',st.startAge);if(st.birthYear)q.set('by',st.birthYear);}
+ if(st.mode==='d'){q.set('d',st.date);q.set('t',st.time);q.set('lon',st.lon);if(st.city)q.set('city',st.city);}else{q.set('p',st.pillars.join(''));if(st.startAge!=null)q.set('sa',st.startAge);if(st.birthYear)q.set('by',st.birthYear);}
  return location.href.split('?')[0].split('#')[0]+'?'+q.toString();}
 function fromUrl(){var q=new URLSearchParams(location.search);if(!q.get('d')&&!q.get('p'))return;$('sex').value=q.get('g')==='女'?'女':'男';
  if(q.get('p')){var p=q.get('p');setMode('p');for(var i=0;i<4;i++)$('p'+i).value=p.substr(i*2,2);$('sa').value=q.get('sa')||'';$('by').value=q.get('by')||'';pvUpd();}
- else{setMode('d');$('bd').value=q.get('d');$('bt').value=q.get('t')||'12:00';$('tz').value=q.get('tz')||8;$('lz').checked=q.get('lz')!=='0';}go();}
+ else{setMode('d');$('bd').value=q.get('d');$('bt').value=q.get('t')||'12:00';var lon=q.get('lon');if(lon!=null&&lon!==''&&!isNaN(+lon))$('lon').value=lon;else if(q.get('tz')!=null&&q.get('tz')!==''&&!isNaN(+q.get('tz')))$('lon').value=String(+q.get('tz')*15);else $('lon').value=String(CAL.DEFAULT_LON);syncCity(parseFloat($('lon').value));}go();}
 /* ---- 匯出 ---- */
 function blocks(){var out=[];function walk(el){for(var c=el.firstElementChild;c;c=c.nextElementSibling){var t=c.tagName,cl=c.className||'';if(/noexp|sschart|nav/.test(cl))continue;
  if(/^H[1-4]$/.test(t))out.push({k:'h',t:c.textContent});else if(t==='TABLE'){var rows=[],tr=c.querySelectorAll('tr');for(var r=0;r<tr.length;r++){var a=[],cs=tr[r].children;for(var j=0;j<cs.length;j++)a.push(cs[j].innerText.replace(/\n+/g,' '));rows.push(a);}out.push({k:'table',rows:rows});}
@@ -150,6 +156,6 @@ $('shr').onclick=function(){var url=shareUrl(),f=null;try{f=new File([buildDocx(
  if(f&&navigator.canShare&&navigator.canShare({files:[f]})){navigator.share({files:[f],title:title(),text:title()+'\n'+url}).catch(function(){});return;}
  if(navigator.share){navigator.share({title:title(),url:url}).catch(function(){});return;}
  var done=function(){em('分享連結已複製：'+url);};if(navigator.clipboard)navigator.clipboard.writeText(url).then(done,function(){em('分享連結：'+url);});else em('分享連結：'+url);};
-window.__SX={blocks:blocks,buildDocx:buildDocx,pdfBlob:pdfBlob,dayun:dayun,searchDates:searchDates,validP:validP,shareUrl:shareUrl};
-svR();fromUrl();
+window.__SX={blocks:blocks,buildDocx:buildDocx,pdfBlob:pdfBlob,dayun:dayun,searchDates:searchDates,validP:validP,shareUrl:shareUrl,lonOf:lonOf};
+initCities();svR();fromUrl();
 })();
